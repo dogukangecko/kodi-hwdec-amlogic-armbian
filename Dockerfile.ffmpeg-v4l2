@@ -1,0 +1,23 @@
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive DEB_BUILD_OPTIONS="nocheck parallel=12"
+RUN grep -h '^deb ' /etc/apt/sources.list | sed 's/^deb /deb-src /' \
+      > /etc/apt/sources.list.d/deb-src.list && apt-get update
+RUN apt-get install -y --no-install-recommends \
+        build-essential devscripts dpkg-dev fakeroot ca-certificates curl quilt && \
+    apt-get build-dep -y ffmpeg
+WORKDIR /src
+RUN apt-get source ffmpeg
+# libreelec-11.0 targets FFmpeg 4.4.1 -> applies cleanly to Ubuntu jammy 4.4.2.
+# (libreelec-10.0 targets 4.3.2 and one hunk is rejected against 4.4.2.)
+RUN set -eux; cd ffmpeg-*; export QUILT_PATCHES=debian/patches; \
+    curl -fsSL -o debian/patches/v4l2-drmprime.patch \
+      https://raw.githubusercontent.com/LibreELEC/LibreELEC.tv/libreelec-11.0/packages/multimedia/ffmpeg/patches/v4l2-drmprime/ffmpeg-001-v4l2-drmprime.patch; \
+    echo "v4l2-drmprime.patch" >> debian/patches/series; \
+    if ! quilt push -a; then \
+        echo ">>> patch did not apply — rejects below:"; \
+        quilt push -af >/dev/null 2>&1 || true; \
+        find . -name '*.rej' -exec sh -c 'echo "--- {} ---"; cat {}' \; ; exit 1; \
+    fi; \
+    quilt pop -a
+RUN cd ffmpeg-* && dpkg-buildpackage -b -uc -us
+RUN mkdir -p /out && cp /src/libav*_*.deb /src/libsw*_*.deb /out/ && ls -la /out

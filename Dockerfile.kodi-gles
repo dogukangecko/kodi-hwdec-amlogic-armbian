@@ -1,0 +1,29 @@
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive DEB_BUILD_OPTIONS="nocheck parallel=12"
+RUN grep -h '^deb ' /etc/apt/sources.list | sed 's/^deb /deb-src /' \
+      > /etc/apt/sources.list.d/deb-src.list && apt-get update
+RUN apt-get install -y --no-install-recommends \
+        build-essential devscripts dpkg-dev fakeroot ca-certificates && \
+    apt-get build-dep -y kodi
+# REQUIRED: the GLES build pulls in EGL/eglextchromium.h and the type
+# PFNEGLGETSYNCVALUESCHROMIUMPROC, which Ubuntu does not ship. Without this stub
+# the compile dies in xbmc/windowing/X11/GLContextEGL.* . Harmless on the binary.
+RUN mkdir -p /usr/include/EGL && cat > /usr/include/EGL/eglextchromium.h << 'EOF'
+#ifndef EGL_EXT_CHROMIUM_H_
+#define EGL_EXT_CHROMIUM_H_
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+typedef khronos_uint64_t EGLuint64CHROMIUM;
+typedef EGLBoolean (EGLAPIENTRYP PFNEGLGETSYNCVALUESCHROMIUMPROC)(
+    EGLDisplay dpy, EGLSurface surface,
+    EGLuint64CHROMIUM *ust, EGLuint64CHROMIUM *msc, EGLuint64CHROMIUM *sbc);
+#endif
+EOF
+WORKDIR /src
+RUN set -eux; apt-get source kodi; cd kodi-*; \
+    sed -i -E 's/APP_RENDER_SYSTEM=gl\b/APP_RENDER_SYSTEM=gles/g' debian/rules; \
+    sed -i 's/-flto=auto -ffat-lto-objects//g' debian/rules; \
+    grep -q 'APP_RENDER_SYSTEM=gles' debian/rules || { echo "PATCH FAILED"; \
+        grep -n 'RENDER_SYSTEM\|CORE_PLATFORM_NAME' debian/rules; exit 1; }; \
+    dpkg-buildpackage -b -uc -us; \
+    mkdir -p /out && cp /src/kodi-bin_*_arm64.deb /out/ && ls -la /out
